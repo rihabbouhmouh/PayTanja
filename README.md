@@ -115,20 +115,9 @@ au watermark, à la cohérence Cassandra et à la mise
 à jour de la référence Gold seront documentés
 et justifiés pendant le développement.
 
-## Utilisation de l'intelligence artificielle
-
-Des assistants IA sont utilisés pour accompagner
-la compréhension, la structuration, le développement
-et la documentation du projet.
-
-Les résultats seront vérifiés et testés par le binôme.
-
 ## Équipe
 
 Projet académique réalisé en binôme.
 
 Date limite : avant le 10 janvier 2027.
 
-## État du projet
-
-En cours de développement.
