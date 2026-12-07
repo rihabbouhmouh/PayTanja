@@ -1,0 +1,49 @@
+﻿# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.coverage
+
+# Secrets and environment variables
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Spark
+checkpoints/
+spark-warehouse/
+metastore_db/
+derby.log
+
+# Generated data
+data/
+warehouse/
+*.parquet
+*.avro
+
+# Docker volumes
+volumes/
+kafka-data/
+cassandra-data/
+postgres-data/
+
+# Airflow
+airflow/logs/
+airflow/airflow.db
+
+# Logs and temporary files
+logs/
+*.log
+*.tmp
+
+# IDE
+.vscode/
+.idea/
+
+# Operating systems
+.DS_Store
+Thumbs.db
