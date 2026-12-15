@@ -1,0 +1,22 @@
+# Automatic text file normalization
+* text=auto
+
+# Python source files
+*.py text eol=lf
+
+# Linux shell scripts
+*.sh text eol=lf
+
+# Documentation
+*.md text eol=lf
+
+# Configuration files
+*.yaml text eol=lf
+*.yml text eol=lf
+*.json text eol=lf
+*.cql text eol=lf
+*.txt text eol=lf
+
+.gitignore text eol=lf
+.gitattributes text eol=lf
+.env.example text eol=lf
