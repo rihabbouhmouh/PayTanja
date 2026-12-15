@@ -1,0 +1,6 @@
+pyspark>=4.1,<4.2
+confluent-kafka
+cassandra-driver
+pyarrow
+pandas
+pytest
