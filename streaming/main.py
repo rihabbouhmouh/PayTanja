@@ -445,39 +445,12 @@ def build_stateful_detector(risky_merchants):
 
 def process_alerts(batch_df, batch_id):
 
-    batch_df.persist()
+    publish_alerts(
+        batch_df,
+        batch_id=batch_id,
+    )
 
-    try:
-
-        alert_count = batch_df.count()
-
-        if alert_count == 0:
-
-            print(
-                f"[BATCH {batch_id}] Aucune alerte."
-            )
-
-            return
-
-        publish_alerts(
-            batch_df,
-            batch_id=batch_id,
-        )
-
-        print(
-            f"[BATCH {batch_id}] "
-            f"{alert_count} alertes publiees."
-        )
-
-        (
-            batch_df.groupBy("regle")
-            .count()
-            .show(truncate=False)
-        )
-
-    finally:
-
-        batch_df.unpersist()
+    print(f"[BATCH {batch_id}] Traitement termine.")
 
 
 # ==========================================
