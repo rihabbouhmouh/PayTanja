@@ -1,0 +1,99 @@
+name: PayTanja CI
+
+on:
+  push:
+    branches: [main, 'feature/**']
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit-tests:
+    name: Python unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pytest==9.2.0
+      - name: Test generator and fraud rules
+        run: python -m pytest -v -ra tests/test_producer.py tests/test_fraud_rules.py
+
+  compose-validation:
+    name: Docker Compose validation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate all profiles and required services
+        run: |
+          docker compose version
+          docker compose --profile '*' config --quiet
+          check_services() {
+            local profile=$1 services
+            shift
+            services=$(docker compose --profile "$profile" config --services)
+            for service in "$@"; do
+              if ! grep -Fxq "$service" <<< "$services"; then
+                echo "::error::Missing $service in profile $profile"
+                echo "$services"
+                exit 1
+              fi
+            done
+          }
+          check_services kafka kafka-1 kafka-2 kafka-3
+          check_services cassandra cassandra-1
+
+  cassandra-integration:
+    name: Cassandra integration
+    needs: compose-validation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Start only Cassandra and wait for CQL
+        run: docker compose --profile cassandra up -d --no-deps --wait --wait-timeout 210 cassandra-1
+      - name: Check node and apply schema twice
+        run: |
+          docker exec cassandra-1 nodetool status
+          docker exec cassandra-1 cqlsh -f /schema.cql
+          docker exec cassandra-1 cqlsh -f /schema.cql
+      - name: Test latest 20, isolation, timestamp ties and replay
+        run: python -B tests/test_cassandra_schema.py
+      - name: Restart Cassandra and wait for recovery
+        run: |
+          docker compose --profile cassandra restart --no-deps -t 120 cassandra-1
+          for attempt in {1..70}; do
+            status=$(docker inspect -f '{{.State.Health.Status}}' cassandra-1)
+            if [[ "$status" == healthy ]]; then
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "::error::Cassandra recovery timed out (last status $status)"
+          exit 1
+      - name: Verify persistence without inserting data
+        run: python -B tests/test_cassandra_schema.py --verify-only
+      - name: Show Cassandra diagnostics
+        if: failure()
+        run: |
+          docker compose --profile cassandra ps -a
+          docker inspect -f '{{json .State.Health}}' cassandra-1 || true
+          docker logs --tail 200 cassandra-1

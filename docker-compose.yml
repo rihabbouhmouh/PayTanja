@@ -65,7 +65,34 @@ services:
     volumes:
       - kafka3-data:/tmp/kraft-combined-logs
 
+  cassandra-1:
+    image: cassandra:5.0.9
+    profiles: ["cassandra"]
+    container_name: cassandra-1
+    hostname: cassandra-1
+    ports:
+      - "127.0.0.1:9042:9042"
+    environment:
+      CASSANDRA_CLUSTER_NAME: PayTanja
+      CASSANDRA_DC: dc_tanger
+      CASSANDRA_RACK: rack1
+      CASSANDRA_ENDPOINT_SNITCH: GossipingPropertyFileSnitch
+      MAX_HEAP_SIZE: 1G
+      HEAP_NEWSIZE: 200M
+    volumes:
+      - cassandra-data:/var/lib/cassandra
+      - ./cassandra/schema.cql:/schema.cql:ro
+    healthcheck:
+      test: ["CMD", "cqlsh", "-e", "SELECT release_version FROM system.local;"]
+      interval: 30s
+      timeout: 10s
+      retries: 6
+      start_period: 90s
+      start_interval: 5s
+    stop_grace_period: 2m
+
 volumes:
   kafka1-data:
   kafka2-data:
   kafka3-data:
+  cassandra-data:
