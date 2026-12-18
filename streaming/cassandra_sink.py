@@ -9,7 +9,7 @@ from cassandra.cluster import Cluster, ExecutionProfile, EXEC_PROFILE_DEFAULT
 from cassandra.policies import DCAwareRoundRobinPolicy
 
 INSERT = """
-INSERT INTO paytanja.transactions_by_card
+INSERT INTO transactions_by_card
 (carte_id, event_time_us, tx_id, commercant_id, montant, devise, ville,
  latitude, longitude) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 """
@@ -20,6 +20,7 @@ class CassandraConfig:
     host: str = "127.0.0.1"
     port: int = 9042
     dc: str = "dc_tanger"
+    keyspace: str = "paytanja"
 
     @classmethod
     def from_env(cls):
@@ -44,7 +45,7 @@ def write_partition(rows, config):
         return
     cluster = config.connect_cluster()
     try:
-        session = cluster.connect("paytanja")
+        session = cluster.connect(config.keyspace)
         try:
             prepared = session.prepare(INSERT)
             prepared.consistency_level = ConsistencyLevel.LOCAL_ONE

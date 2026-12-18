@@ -4,6 +4,8 @@ La requête locale lit `transactions` indépendamment de la détection. Elle ne
 consomme pas `alertes` et n'utilise ni watermark ni état du détecteur. Chaque
 requête Spark gère ses propres offsets. Aucun groupe Kafka n'est imposé.
 
+Depuis la phase 4, utiliser --cassandra-only pour le mode décrit ici. Le mode combiné est documenté dans [Bronze](bronze.md).
+
 ## Démarrage
 
 Préparer [Cassandra](cassandra.md) et les trois brokers du profil kafka selon
@@ -27,7 +29,7 @@ source ~/.local/share/paytanja/activate
 cd /mnt/d/PayTanja
 export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"
 export PYSPARK_SUBMIT_ARGS="--driver-memory 768m --conf spark.jars.ivy=$HOME/.local/share/paytanja/ivy --packages org.apache.spark:spark-sql-kafka-0-10_2.13:4.1.4 pyspark-shell"
-python -m streaming.storage
+python -m streaming.storage --cassandra-only
 ```
 
 Lancer dans un terminal dédié. Pour un arrêt planifié, attendre la fin du
