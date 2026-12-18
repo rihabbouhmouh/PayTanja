@@ -35,6 +35,7 @@ jobs:
           tests/test_cassandra_sink.py
           tests/test_bronze.py
           tests/test_bronze_alerts.py
+          tests/test_silver.py
 
   compose-validation:
     name: Docker Compose validation
