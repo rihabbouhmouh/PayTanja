@@ -59,3 +59,13 @@ storage_tests/
 *.sqlite3-*
 *.db
 *.db-*
+
+# Iceberg metadata and Spark local artifacts outside standard warehouse paths
+*.metadata.json
+*.metadata.json.gz
+*.gz.metadata.json
+version-hint.text
+*.puffin
+*.orc
+*.crc
+artifacts/
