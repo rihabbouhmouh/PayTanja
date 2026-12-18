@@ -3,8 +3,6 @@
 import os
 from pathlib import Path
 
-from pyspark.sql import SparkSession
-
 CATALOG = "paytanja"
 NAMESPACES = ("bronze", "silver", "gold")
 RUNTIME = "org.apache.iceberg:iceberg-spark-runtime-4.1_2.13:1.12.0"
@@ -21,6 +19,8 @@ def warehouse_path():
 
 def create_spark(app_name="PayTanja-Iceberg"):
     """Call once per application, before creating any other Spark session."""
+    from pyspark.sql import SparkSession
+
     root = warehouse_path()
     root.mkdir(parents=True, exist_ok=True)
     prefix = f"spark.sql.catalog.{CATALOG}"
