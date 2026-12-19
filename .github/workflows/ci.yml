@@ -41,6 +41,7 @@ jobs:
           tests/test_daily_stage.py
           tests/test_evaluation.py
           tests/test_dashboard.py
+          tests/test_ml_score.py
 
   compose-validation:
     name: Docker Compose validation
