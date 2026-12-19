@@ -87,7 +87,18 @@ STATE_SCHEMA = StructType([
 # 3. Initialisation Spark
 # ==========================================
 
-def create_spark():
+def create_spark(reference_source="json"):
+
+    if reference_source == "gold":
+        # Use exactly the same catalog and warehouse as the daily batch.
+        from batch.spark_session import create_spark as create_iceberg_spark
+
+        spark = create_iceberg_spark("PayTanja-Fraud-Streaming-Gold")
+        spark.conf.set(
+            "spark.sql.streaming.stateStore.providerClass",
+            "org.apache.spark.sql.execution.streaming.state.RocksDBStateStoreProvider",
+        )
+        return spark
 
     spark = (
         SparkSession.builder
@@ -112,21 +123,28 @@ def create_spark():
 # 4. Chargement des references
 # ==========================================
 
-def load_references(spark):
+def load_references(spark, reference_source="json"):
 
     means_path = REFERENCE_DIR / "card_means.json"
 
     risky_path = REFERENCE_DIR / "risky_merchants.json"
 
-    if not means_path.exists():
-        raise FileNotFoundError(str(means_path))
-
     if not risky_path.exists():
         raise FileNotFoundError(str(risky_path))
 
-    means = spark.read.schema(
-        "carte_id STRING, montant_moyen DOUBLE"
-    ).json(str(means_path))
+    if reference_source == "gold":
+        # Explicit Gold mode never silently falls back to JSON. The loader
+        # validates the reference and pins the Iceberg snapshot at startup.
+        from batch.gold import load_card_reference
+        means = load_card_reference(spark)
+    elif reference_source == "json":
+        if not means_path.exists():
+            raise FileNotFoundError(str(means_path))
+        means = spark.read.schema(
+            "carte_id STRING, montant_moyen DOUBLE"
+        ).json(str(means_path))
+    else:
+        raise ValueError(f"Unknown reference source: {reference_source}")
 
     risky_merchants = set()
 
@@ -142,7 +160,7 @@ def load_references(spark):
                     record["commercant_id"]
                 )
 
-    print("References chargees.")
+    print("References chargees :", reference_source)
     print("Commercants a risque :", len(risky_merchants))
 
     return means, risky_merchants
@@ -457,6 +475,38 @@ def process_alerts(batch_df, batch_id):
 # 8. Pipeline principal
 # ==========================================
 
+def build_alert_stream(transactions, means, risky_merchants):
+    """Shared streaming plan; the static reference is supplied at startup."""
+    # Jointure stream-static avec les moyennes
+    enriched = (
+        transactions.join(
+            F.broadcast(means),
+            on="carte_id",
+            how="left",
+        )
+        .withWatermark(
+            "event_time",
+            WATERMARK_DELAY,
+        )
+    )
+
+    alerts = (
+        enriched.groupBy("carte_id")
+        .applyInPandasWithState(
+            build_stateful_detector(
+                risky_merchants
+            ),
+            outputStructType=OUTPUT_SCHEMA,
+            stateStructType=STATE_SCHEMA,
+            outputMode="Append",
+            timeoutConf=(
+                GroupStateTimeout.EventTimeTimeout
+            ),
+        )
+    )
+    return alerts
+
+
 def main():
 
     parser = argparse.ArgumentParser()
@@ -477,16 +527,22 @@ def main():
         action="store_true",
     )
 
+    parser.add_argument(
+        "--reference-source",
+        choices=["json", "gold"],
+        default="json",
+        help="Gold mode uses the validated Iceberg reference instead of provisional JSON",
+    )
     args = parser.parse_args()
 
-    spark = create_spark()
+    spark = create_spark(args.reference_source)
 
     query = None
 
     try:
 
         means, risky_merchants = load_references(
-            spark
+            spark, args.reference_source
         )
 
         transactions = read_transactions(
@@ -494,33 +550,7 @@ def main():
             args.starting_offsets,
         )
 
-        # Jointure stream-static avec les moyennes
-        enriched = (
-            transactions.join(
-                F.broadcast(means),
-                on="carte_id",
-                how="left",
-            )
-            .withWatermark(
-                "event_time",
-                WATERMARK_DELAY,
-            )
-        )
-
-        alerts = (
-            enriched.groupBy("carte_id")
-            .applyInPandasWithState(
-                build_stateful_detector(
-                    risky_merchants
-                ),
-                outputStructType=OUTPUT_SCHEMA,
-                stateStructType=STATE_SCHEMA,
-                outputMode="Append",
-                timeoutConf=(
-                    GroupStateTimeout.EventTimeTimeout
-                ),
-            )
-        )
+        alerts = build_alert_stream(transactions, means, risky_merchants)
 
         print("=" * 55)
         print("PAYTANJA - FRAUD DETECTION STREAMING")
@@ -531,7 +561,7 @@ def main():
         print("Trigger :", TRIGGER_INTERVAL)
         print("Checkpoint :", args.checkpoint)
         print("Starting offsets :", args.starting_offsets)
-        print("Reference : JSON provisoire")
+        print("Reference :", args.reference_source)
         print("=" * 55)
 
         writer = (
