@@ -36,6 +36,7 @@ jobs:
           tests/test_bronze.py
           tests/test_bronze_alerts.py
           tests/test_silver.py
+          tests/test_data_quality.py
 
   compose-validation:
     name: Docker Compose validation
