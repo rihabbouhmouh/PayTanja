@@ -38,3 +38,16 @@ def test_quality_failure_blocks_training(monkeypatch, tmp_path):
         ml.run_ml(spark, tmp_path)
     spark.sql.assert_not_called()
     assert not list(tmp_path.iterdir())
+
+
+def test_balanced_weights_equalize_class_mass():
+    weights = ml.class_weights({"rows": 100, "normal": 90, "frauds": 10})
+    assert weights[0] * 90 == pytest.approx(50)
+    assert weights[1] * 10 == pytest.approx(50)
+    assert weights[1] > weights[0]
+    assert ml.RF_PARAMS == {"numTrees": 30, "maxDepth": 5, "seed": 42}
+
+
+def test_class_weights_require_both_classes():
+    with pytest.raises(ValueError, match="collect more data"):
+        ml.class_weights({"rows": 50, "normal": 50, "frauds": 0})

@@ -69,8 +69,14 @@ def main():
         assert 0 <= report["comparison"]["ml"]["auc_roc"] <= 1
         assert 0 <= report["comparison"]["ml"]["auc_pr"] <= 1
         assert report["rules_status"] == "provisional"
+        assert report["model"] == "RandomForestClassifier"
+        assert report["model_params"] == ml.RF_PARAMS
+        assert report["class_weights"]["fraud"] > report["class_weights"]["normal"]
+        assert report["score_status"] == "nondegenerate"
+        assert report["score_range"]["min"] < report["score_range"]["max"]
         print("PASS bounded scores and comparable holdout matrices")
         model = PipelineModel.load((output / "model").as_uri())
+        assert model.stages[-1].getWeightCol() == "weight"
         assert set(model.stages[1].labels) == {"Tanger"}
         assert "M_NEW" not in model.stages[2].labels
         assert model.stages[4].getInputCols() == [*ml.NUMERIC_FEATURES, *ml.CATEGORICAL_FEATURES]
