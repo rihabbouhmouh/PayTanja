@@ -17,7 +17,8 @@ from batch.spark_session import create_spark
 FEATURE_INPUTS = ("montant", "ville", "commercant_id", "event_time")
 NUMERIC_FEATURES = ("amount_log", "hour_sin", "hour_cos")
 CATEGORICAL_FEATURES = ("city_vec", "merchant_vec")
-FEATURE_VERSION = "silver-logistic-v1"
+FEATURE_VERSION = "silver-weighted-rf-v2"
+RF_PARAMS = {"numTrees": 30, "maxDepth": 5, "seed": 42}
 
 
 def validate_options(train_fraction, threshold):
@@ -52,10 +53,17 @@ def population(frame):
     return stats
 
 
+def class_weights(stats):
+    """Inverse class frequency, computed exclusively from the training split."""
+    require_classes({0: stats["normal"], 1: stats["frauds"]}, "train")
+    return {0: stats["rows"] / (2 * stats["normal"]),
+            1: stats["rows"] / (2 * stats["frauds"])}
+
+
 def build_pipeline():
     from pyspark.ml import Pipeline
     from pyspark.ml.feature import SQLTransformer, StringIndexer, OneHotEncoder, VectorAssembler
-    from pyspark.ml.classification import LogisticRegression
+    from pyspark.ml.classification import RandomForestClassifier
 
     # UTC from the shared Spark session. All transformations are reproducible
     # at transaction time; vocabulary is learned ONLY by fitting on train.
@@ -69,8 +77,8 @@ def build_pipeline():
     encoder = OneHotEncoder(inputCols=["city_idx", "merchant_idx"],
                             outputCols=list(CATEGORICAL_FEATURES), handleInvalid="keep")
     vector = VectorAssembler(inputCols=[*NUMERIC_FEATURES, *CATEGORICAL_FEATURES], outputCol="features")
-    classifier = LogisticRegression(featuresCol="features", labelCol="label",
-                                    maxIter=30, regParam=0.05, elasticNetParam=0.0)
+    classifier = RandomForestClassifier(featuresCol="features", labelCol="label",
+                                        weightCol="weight", **RF_PARAMS)
     return Pipeline(stages=[prep, cities, merchants, encoder, vector, classifier])
 
 
@@ -128,7 +136,10 @@ def run_ml(spark, output_root, train_fraction=0.8, threshold=0.5, reconciled=Fal
     if train_stats["max_us"] >= test_stats["min_us"]:
         raise RuntimeError("Chronological split overlaps")
 
+    weights = class_weights(train_stats)
     training = train.select(*FEATURE_INPUTS, F.col("fraude_injectee").cast("double").alias("label"))
+    training = training.withColumn("weight", F.when(F.col("label") == 1, weights[1])
+                                  .otherwise(weights[0]))
     model = build_pipeline().fit(training)
     scored = predictions(model, test, threshold).join(
         test.select("tx_id", "fraude_injectee", "alerte"), "tx_id", "inner").cache()
@@ -137,11 +148,20 @@ def run_ml(spark, output_root, train_fraction=0.8, threshold=0.5, reconciled=Fal
         if scored.count() != test_stats["rows"]:
             raise RuntimeError("Holdout population changed while scoring")
         comparison = compare(scored)
+        score_range = scored.agg(F.min("fraud_score").alias("min"),
+                                 F.max("fraud_score").alias("max")).first().asDict()
+        score_status = ("constant" if score_range["min"] == score_range["max"] else
+                        "no_positive_predictions" if comparison["ml"]["predicted_positive"] == 0 else
+                        "all_positive_predictions" if comparison["ml"]["predicted_positive"] == test_stats["rows"] else
+                        "nondegenerate")
         report = {
             "source_table": TABLE, "source_snapshot_id": snapshot,
             "feature_version": FEATURE_VERSION,
             "feature_inputs": list(FEATURE_INPUTS),
-            "model": "LogisticRegression", "reg_param": 0.05,
+            "model": "RandomForestClassifier",
+            "model_params": dict(RF_PARAMS),
+            "class_weights": {"normal": weights[0], "fraud": weights[1]},
+            "score_range": score_range, "score_status": score_status,
             "train_fraction_requested": train_fraction, "cutoff_event_time_us": cutoff,
             "threshold": threshold, "train": train_stats, "test": test_stats,
             "comparison": comparison,
@@ -150,7 +170,9 @@ def run_ml(spark, output_root, train_fraction=0.8, threshold=0.5, reconciled=Fal
                 "Synthetic data only; no external validation or calibration.",
                 "No history features for bursts or impossible travel; offline model, not a replacement for streaming rules.",
                 "Categorical vocabulary is fitted on train; unseen city/merchant values use an unknown category.",
-                "Fixed threshold selected before test; no hyperparameter tuning on holdout.",
+                "Fixed threshold 0.5 by default; training weights do not calibrate real fraud probabilities.",
+                "Model family revised after exploratory diagnostics on earlier generated data; "
+                "overlapping synthetic runs do not constitute independent confirmation.",
                 "Rule baseline uses observed Silver alerts and may be incomplete until Kafka and Silver are reconciled.",
             ],
         }
@@ -176,6 +198,9 @@ def print_report(path, report):
     print(f"ML snapshot={report['source_snapshot_id']} threshold={report['threshold']}")
     print(f"Train: {report['train']}\nTest: {report['test']}")
     print(f"Rules status: {report['rules_status']}")
+    print(f"Model: {report['model']} {report['model_params']}")
+    print(f"Class weights: {report['class_weights']}")
+    print(f"Score range: {report['score_range']} status={report['score_status']}")
     print(f"{'method':<12} {'TP':>6} {'FP':>6} {'TN':>6} {'FN':>6} {'precision':>12} {'recall':>12} {'F1':>12}")
     for name, m in report["comparison"].items():
         print(f"{name:<12} {m['tp']:>6} {m['fp']:>6} {m['tn']:>6} {m['fn']:>6} "

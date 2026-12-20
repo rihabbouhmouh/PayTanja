@@ -2,7 +2,7 @@
 
 ## Objectif et périmètre
 
-Un modèle supervisé de régression logistique apprend à estimer un score de fraude
+Une forêt aléatoire supervisée et pondérée apprend à estimer un score de fraude
 entre 0 et 1 sur un snapshot de `paytanja.silver.transactions`. C'est un job
 batch indépendant : il ne change ni les règles obligatoires, ni Gold, ni le DAG,
 ni les offsets Kafka. Le score est une probabilité produite par le modèle, pas
@@ -14,7 +14,7 @@ flowchart LR
   Q --> P["Séparation chronologique"]
   P --> T["Train : passé"]
   P --> H["Test : futur"]
-  T --> M["Pipeline MLlib : régression logistique"]
+  T --> M["Pipeline MLlib : Random Forest pondéré"]
   M --> H
   H --> R["Scores + comparaison ML / règles"]
 ```
@@ -45,9 +45,20 @@ Il faut alors collecter davantage de données, pas inventer des performances.
 
 Les vocabulaires des catégories et le classifieur sont ajustés uniquement sur
 le train. Les nouvelles villes et commerçants utilisent une catégorie inconnue.
-Le modèle est une régression logistique L2 (regParam=0.05, maxIter=30),
-sans rééquilibrage de classes. Le seuil fixé avant évaluation est 0,5.
-Pas de recherche de seuil ou d'hyperparamètres sur le jeu de test.
+Le modèle est un RandomForestClassifier (30 arbres, profondeur maximale 5,
+seed=42). Chaque classe reçoit un poids N/(2*N_classe), calculé uniquement
+sur le train. Le poids n'est pas une feature et n'est pas requis à la prédiction.
+Le seuil par défaut est 0,5 ; le score pondéré n'est pas une probabilité calibrée.
+
+Le choix remplace la régression logistique initiale après les diagnostics
+du 20 décembre 2026 : optimisation numérique dégénérée (AUC-ROC 0,50),
+puis forêt non pondérée sans prédictions positives au seuil 0,5.
+Sur une validation chronologique interne de 481 transactions (46 fraudes),
+la forêt pondérée a obtenu TP=32, FP=156, TN=279, FN=14, rappel 69,57 %,
+précision 17,02 %, F1 27,35 %, AUC-ROC 0,7147. Les règles sur la même validation
+ont obtenu F1 64,44 %. Il s'agit d'un diagnostic de sélection, pas d'un nouveau
+test indépendant. Les données déjà examinées et les générateurs à graine fixe
+peuvent se recouper ; une future validation indépendante reste nécessaire.
 
 ## Mesures et artefacts
 
@@ -57,6 +68,7 @@ Sur exactement les mêmes transactions du test chronologique :
 - Règles : présence d'au moins une alerte Silver comparée à la cible.
 - TP, FP, TN, FN, précision, rappel et F1 pour les deux méthodes.
 - AUC-ROC et AUC-PR du modèle uniquement ; AUC-PR est utile en cas de déséquilibre.
+- Étendue des scores, état des prédictions (constant, aucune positive, toutes positives ou non dégénéré) et poids de classes.
 - Les ratios indéfinis sont N/A (JSON null).
 
 Les métriques des règles peuvent être provisoires si des alertes tardives
@@ -117,7 +129,7 @@ Cassandra ou Airflow pour l'entraînement une fois Silver alimentée.
 - Les features sont instantanées : pas de compteur historique de rafales,
   ni de distance depuis la précédente transaction. Le modèle ne remplace pas
   ces règles stateful ; un rappel inférieur est possible.
-- Le seuil de 0,5 est fixé avant test et peut être inadapté au déséquilibre.
+- Le seuil de 0,5 reste fixé par défaut et peut produire trop de faux positifs.
   Une validation chronologique supplémentaire serait nécessaire pour le régler.
 - Aucun entraînement automatique avec Airflow ou déploiement temps réel du
   modèle n'est prévu dans ce bonus. MLlib ne démontre pas la latence du streaming.
