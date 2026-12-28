@@ -1,4 +1,3 @@
-﻿
 # PayTanja — Détection de fraude bancaire en temps réel
 
 ![Python](https://img.shields.io/badge/Python-3.12-blue)
@@ -64,9 +63,11 @@ Principales réalisations :
 - Documentation du contrat de données.
 - Script de lancement reproductible.
 
-### Student 2 — Stockage et traitement analytique
+### Student 2 — Hafsa ELHOUAOUI
 
-Périmètre prévu :
+Responsable du stockage et du traitement analytique.
+
+Principales réalisations :
 
 - Stockage des transactions dans Cassandra.
 - Consultation des dernières transactions par carte.
@@ -76,7 +77,11 @@ Périmètre prévu :
 - Orchestration des traitements batch avec Apache Airflow.
 - Production des indicateurs quotidiens.
 - Évaluation de la précision, du rappel et du F1-score.
-- Visualisation et extensions éventuelles.
+- Historisation et déduplication des alertes Kafka.
+- Intégration des références Gold dans le streaming.
+- Tableau de bord Streamlit en temps réel.
+- Score de fraude avec Spark MLlib.
+- Validation de la reprise et de l'idempotence du pipeline complet.
 
 ### Travaux communs
 
@@ -86,12 +91,12 @@ Périmètre prévu :
 - Tests d'intégration du pipeline complet.
 - Rapport final et présentation.
 
-Le présent README documente principalement les réalisations
-et validations de la partie Student 1.
+Le présent README documente les réalisations des deux étudiantes
+et la validation du pipeline intégré du 20 décembre 2026.
 
 ## 4. Architecture
 
-### 4.1. Pipeline temps réel implémenté
+### 4.1. Pipeline temps réel initial (Student 1)
 
 ```mermaid
 flowchart LR
@@ -114,35 +119,30 @@ les règles de détection et publie les alertes dans Kafka.
 RocksDB et les checkpoints permettent de conserver l'état
 du traitement et de récupérer la progression après redémarrage.
 
-### 4.2. Architecture cible du projet complet
+### 4.2. Architecture du projet complet
 
 ```mermaid
-flowchart TD
-    A[Generateur Python] --> B[Kafka transactions]
-    B --> C[Spark Structured Streaming]
-    C --> D[Kafka alertes]
-
-    B -.-> E[Stockage Cassandra]
-    B -.-> F[Iceberg Bronze]
-    D -.-> F
-
-    F -.-> G[Iceberg Silver]
-    G -.-> H[Iceberg Gold]
-    H -.-> I[Indicateurs et evaluation]
-
-    J[Apache Airflow] -.-> G
-    J -.-> H
-
-    H -.-> C
+flowchart LR
+    P[Producteur Python] -->|clé carte_id| K[(Kafka transactions)]
+    K --> D[Spark Streaming détection]
+    K --> S[Spark Streaming stockage]
+    D -->|clé alert_id| A[(Kafka alertes)]
+    A --> V[Streamlit]
+    S --> C[(Cassandra latest-20)]
+    S --> B[(Iceberg Bronze transactions)]
+    A --> BA[(Iceberg Bronze alertes)]
+    B --> SI[(Silver)]
+    BA --> SI
+    SI --> Q{Contrôle qualité}
+    Q -->|OK| G[(Gold KPIs et moyennes)]
+    Q -->|échec| X[Gold bloqué]
+    G -. snapshot statique au démarrage .-> D
+    SI --> E[Évaluation et MLlib offline]
 ```
 
-Les liaisons en pointillés représentent les interfaces
-et composants prévus pour l'intégration.
+Airflow orchestre quotidiennement `drain_alerts → silver → quality → gold` à 02:00 UTC. Les deux consommateurs Spark ont des checkpoints distincts ; la détection ne dépend pas de la vitesse de Cassandra.
 
-Le flux de stockage devra conserver toutes les transactions,
-y compris celles qui ne génèrent aucune alerte.
-
-L'architecture complète reste à intégrer et à valider.
+Le stockage conserve toutes les transactions, même celles sans alerte.
 
 ## 5. Stack technique
 
@@ -161,11 +161,19 @@ L'architecture complète reste à intégrer et à valider.
 | Pytest | Tests automatisés | 9.2.0 |
 | Ubuntu WSL2 | Environnement de développement | 24.04 |
 
-### Technologies prévues pour le stockage et le batch
+### Technologies utilisées et validées pour le stockage, le batch et les bonus
 
-- Apache Cassandra.
-- Apache Iceberg.
-- Apache Airflow.
+| Technologie | Utilisation | Version testée |
+|---|---|---|
+| Apache Cassandra | Service opérationnel latest-20 | 5.0.9 |
+| Cassandra Python Driver | Écriture Cassandra | 3.30.1 |
+| Apache Iceberg | Bronze, Silver et Gold | 1.12.0 |
+| Apache Airflow | Orchestration quotidienne | 3.1.8 |
+| Streamlit | Dashboard des alertes | 1.68.0 |
+| Spark MLlib | Score appris hors ligne | Spark 4.1.4 |
+
+Airflow utilise un environnement Python séparé (SQLite, LocalExecutor).
+Iceberg utilise un catalogue Hadoop local, avec Spark et Scala 2.13.
 
 ## 6. Structure du projet
 
@@ -180,27 +188,58 @@ PayTanja/
 │   ├── main.py
 │   ├── fraud_rules.py
 │   ├── kafka_sink.py
-│   └── cassandra_sink.py
+│   ├── cassandra_sink.py
+│   └── storage.py
 │
 ├── scripts/
 │   ├── init_kafka.sh
 │   ├── create_topics.sh
 │   ├── init_reference.py
-│   └── run_student1.sh
+│   ├── run_student1.sh
+│   ├── install_airflow.sh
+│   ├── activate_airflow.sh
+│   └── run_daily_stage.sh
 │
 ├── tests/
 │   ├── test_producer.py
 │   ├── test_fraud_rules.py
 │   ├── test_streaming_e2e.py
-│   └── test_streaming_restart_e2e.py
+│   ├── test_streaming_restart_e2e.py
+│   ├── test_cassandra_schema.py
+│   ├── test_cassandra_sink.py
+│   ├── test_bronze.py
+│   ├── test_bronze_alerts.py
+│   ├── test_silver.py
+│   ├── test_data_quality.py
+│   ├── test_gold.py
+│   ├── test_evaluation.py
+│   ├── test_dashboard.py
+│   └── test_ml_score.py
 │
 ├── batch/
+│   ├── spark_session.py
+│   ├── bronze.py
+│   ├── bronze_alerts.py
+│   ├── silver.py
+│   ├── data_quality.py
+│   ├── daily_quality.py
+│   ├── gold.py
+│   ├── evaluation.py
+│   └── ml_score.py
 ├── cassandra/
+│   └── schema.cql
 ├── airflow/
+│   └── dags/
+│       └── paytanja_daily.py
+├── dashboard/
+│   ├── app.py
+│   ├── live.py
+│   └── requirements.txt
 │
 ├── docs/
 │   ├── data_contract.md
-│   └── benchmark_streaming.md
+│   ├── benchmark_streaming.md
+│   └── end_to_end.md
 │
 ├── docker-compose.yml
 ├── requirements.txt
@@ -211,8 +250,8 @@ PayTanja/
 
 Cette arborescence présente les principaux fichiers du projet.
 
-Les composants réservés à Student 2 ne sont pas considérés
-comme implémentés ou validés à ce stade.
+Les autres tests d'intégration et guides techniques sont disponibles
+dans tests/ et docs/.
 
 ## 7. Infrastructure Kafka
 
@@ -499,7 +538,7 @@ donc pas une garantie exactly-once de bout en bout.
 
 ## 12. Références de détection
 
-Le pipeline utilise provisoirement deux fichiers JSON :
+Le pipeline autonome Student 1 utilise deux fichiers JSON :
 
 ```text
 ~/paytanja_data/reference/card_means.json
@@ -514,8 +553,14 @@ Ils contiennent :
 Ces références permettent de valider le streaming de manière
 autonome avant l'intégration des traitements batch.
 
-À terme, les moyennes calculées dans la couche Gold devront
-être intégrées conformément au contrat de données.
+Dans le pipeline intégré, la référence initiale sert au bootstrap de
+paytanja.gold.card_means. Le détecteur charge la table statique avec
+--reference-source gold. Après un batch réussi, redémarrer proprement
+le détecteur avec le même checkpoint pour charger le nouveau snapshot.
+
+La moyenne utilise les transactions Silver non signalées, avec une
+valeur provisoire pour les cartes sans historique exploitable. Les
+labels de fraude ne sont pas utilisés pour calculer la référence.
 
 Les moyennes analytiques pourront différer des moyennes
 initiales simulées, ce qui pourra modifier les résultats
@@ -574,6 +619,40 @@ de développement.
 Une installation complète sur une machine vierge indépendante
 reste à valider.
 
+### 13.6. Installation groupée du pipeline complet
+
+La commande composée suivante réutilise les scripts du dépôt et crée une activation locale si elle n'existe pas. Elle suppose les prérequis déjà installés et Docker opérationnel dans Ubuntu. Ne pas l'exécuter pendant un traitement actif. Ce regroupement est une procédure proposée à partir des étapes validées ; **il n'a pas été retesté intégralement sur un poste vierge**. Voir les guides détaillés en cas d'erreur.
+
+```bash
+bash -e <<'SETUP'
+base="$HOME/.local/share/paytanja"
+mkdir -p "$base"
+test -x "$base/venv/bin/python" || python3.12 -m venv "$base/venv"
+"$base/venv/bin/python" -m pip install --no-cache-dir \
+  pyspark==4.1.4 confluent-kafka==2.16.2 cassandra-driver==3.30.1 pandas pyarrow pytest==9.2.0
+PAYTANJA_VENV="$base/venv" bash scripts/run_student1.sh --setup-only
+docker compose --profile cassandra up -d --wait --wait-timeout 210 cassandra-1
+docker exec cassandra-1 cqlsh -f /schema.cql
+if [ ! -e "$base/activate" ]; then
+  cat > "$base/activate" <<'ACTIVATE'
+export PAYTANJA_HOME="$HOME/.local/share/paytanja"
+source "$PAYTANJA_HOME/venv/bin/activate"
+export PAYTANJA_PACKAGES="org.apache.spark:spark-sql-kafka-0-10_2.13:4.1.4,org.apache.iceberg:iceberg-spark-runtime-4.1_2.13:1.12.0"
+export PAYTANJA_WAREHOUSE="${PAYTANJA_WAREHOUSE:-$HOME/paytanja_data/warehouse}"
+export PAYTANJA_STORAGE_V2_ROOT="${PAYTANJA_STORAGE_V2_ROOT:-$HOME/paytanja_data/storage_v2}"
+export PYSPARK_SUBMIT_ARGS="--driver-memory 900m --conf spark.jars.ivy=$PAYTANJA_HOME/ivy --conf spark.hadoop.fs.defaultFS=file:/// --packages $PAYTANJA_PACKAGES pyspark-shell"
+ACTIVATE
+fi
+source "$base/activate"
+export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"
+python -m batch.gold --bootstrap
+PAYTANJA_AIRFLOW_PYTHON=python3.12 bash scripts/install_airflow.sh
+dash="$HOME/.local/share/paytanja-dashboard/venv"
+test -x "$dash/bin/python" || python3.12 -m venv "$dash"
+"$dash/bin/python" -m pip install --no-cache-dir -r dashboard/requirements.txt
+SETUP
+```
+
 ## 14. Lancement automatique
 
 Le script scripts/run_student1.sh permet d'initialiser
@@ -585,7 +664,7 @@ et d'exécuter le pipeline Student 1.
 bash scripts/run_student1.sh --setup-only
 ```
 
-### Démonstration complète
+### Démonstration autonome Student 1
 
 ```bash
 bash scripts/run_student1.sh --rate 25 --duration 60
@@ -688,6 +767,113 @@ docker exec -it kafka-1 \
 
 Cette commande peut afficher des alertes provenant
 de précédentes exécutions encore conservées dans Kafka.
+
+### 15.7. Lancer le pipeline intégré (Student 1 et Student 2)
+
+Depuis la racine du dépôt, démarrer Kafka et Cassandra et appliquer le
+schéma si nécessaire. Sous Windows, exécuter ces commandes depuis
+PowerShell, puis les traitements Python depuis Ubuntu WSL.
+
+```bash
+docker compose --profile kafka up -d
+docker compose --profile cassandra up -d --wait --wait-timeout 210 cassandra-1
+docker exec cassandra-1 cqlsh -f /schema.cql
+```
+
+Les topics doivent être créés au préalable et le script d'activation
+local préparé (section 13.6). Sur un portable, privilégier le rattrapage
+séquentiel pour économiser la mémoire.
+
+#### Préparer les terminaux Spark
+
+Dans chaque terminal Ubuntu, depuis la racine du dépôt :
+
+```bash
+source ~/.local/share/paytanja/activate
+export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"
+export PAYTANJA_WAREHOUSE="$HOME/paytanja_data/warehouse"
+export PAYTANJA_STORAGE_V2_ROOT="$HOME/paytanja_data/storage_v2"
+export PYSPARK_SUBMIT_ARGS="--driver-memory 900m --conf spark.jars.ivy=$PAYTANJA_HOME/ivy --conf spark.hadoop.fs.defaultFS=file:/// --packages $PAYTANJA_PACKAGES pyspark-shell"
+```
+
+Si les références JSON sont absentes, exécuter `python -m scripts.init_reference`. Créer la référence Gold initiale sans écraser une référence existante :
+
+```bash
+python -m batch.gold --bootstrap
+```
+
+#### Détection et génération
+
+Terminal A :
+
+```bash
+python -u -m streaming.main --reference-source gold --starting-offsets latest \
+  --checkpoint "$HOME/paytanja_data/checkpoints/demo_gold_v1"
+```
+
+Attendre l'initialisation effective du lecteur Kafka (le checkpoint contient `sources/0/0`). Terminal B, après activation Spark :
+
+```bash
+python -u -m producer.producteur --rate 25 --duration 60
+```
+
+Attendre le dernier batch confirmé, comparer les offsets au high watermark Kafka puis arrêter le détecteur proprement avec Ctrl+C. Pour une première lecture de tout l'historique retenu, utiliser `earliest` sur un **nouveau** checkpoint dédié ; ne pas mélanger les résultats d'un ancien run avec ceux du nouveau. Le mode `latest` ne s'applique qu'à la première création du checkpoint.
+
+#### Service et historique
+
+```bash
+python -u -m streaming.storage --available-now
+```
+
+Sans `--available-now`, le stockage tourne en continu. Sur un portable, le rattrapage séquentiel économise la mémoire. Le mode `--cassandra-only` est un mode historique, pas le pipeline final. Ne pas lancer deux écrivains sur la même destination.
+
+Depuis PowerShell :
+```powershell
+docker exec cassandra-1 cqlsh -e "CONSISTENCY LOCAL_ONE; SELECT * FROM paytanja.transactions_by_card WHERE carte_id = 'CARD_0165' LIMIT 20;"
+```
+
+#### Airflow : Bronze → Silver → qualité → Gold
+
+Dans un terminal Ubuntu distinct :
+
+```bash
+source scripts/activate_airflow.sh
+airflow db migrate
+airflow standalone
+```
+
+Ouvrir http://localhost:8085 ; les identifiants de développement sont générés localement par Airflow. Activer le DAG `paytanja_daily` et déclencher un run manuel. Vérifier ses quatre tâches en Success. Le DAG draine les alertes ; il ne lance pas le stockage des transactions. Comparer les offsets de la détection et du stockage avant le batch.
+
+Alternative manuelle après réconciliation des transactions :
+
+```bash
+python -m batch.bronze_alerts
+python -m batch.silver
+python -m batch.data_quality
+python -m batch.gold
+```
+
+La table Gold est chargée en jointure flux–table statique au démarrage du détecteur. Après le batch, arrêter/reprendre le détecteur avec **exactement le même checkpoint** et `--reference-source gold`. Cette actualisation est une opération manuelle documentée, pas une tâche Airflow automatisée. Le test dédié a montré que l'état rafale est conservé.
+
+#### Dashboard et évaluation
+
+Dans un terminal Ubuntu séparé :
+```bash
+source ~/.local/share/paytanja-dashboard/venv/bin/activate
+export PYTHONPATH="$PWD"
+python -m streamlit run dashboard/app.py --server.address 127.0.0.1 --server.port 8501
+```
+
+Ouvrir http://localhost:8501. Le dashboard lit Kafka directement (fenêtre de 2 000 alertes maximum), affiche graphiques, p95, filtres et dernières alertes. Il ne remplace pas Bronze.
+
+Dans le terminal Spark :
+```bash
+mkdir -p "$HOME/paytanja_data/reports"
+python -m batch.evaluation --reconciled --output "$HOME/paytanja_data/reports/evaluation.json"
+python -m batch.ml_score --reconciled
+```
+
+N'utiliser `--reconciled` qu'après vérification effective des offsets, des rejets et des jointures ; c'est une déclaration opérateur, non une validation automatique.
 
 ## 16. Monitoring
 
@@ -899,6 +1085,43 @@ Ce test valide la récupération après un arrêt contrôlé.
 Un crash brutal pendant un micro-batch n'a pas fait l'objet
 d'une validation équivalente.
 
+### 17.4. Tests Student 2 et validation du pipeline complet
+
+Les tests unitaires et d'intégration vérifient Cassandra, Bronze,
+Silver, le contrôle qualité, Gold, le DAG, l'évaluation, le dashboard
+et le modèle MLlib. Les commandes détaillées sont disponibles dans
+les guides techniques (section 24).
+
+```bash
+python -m pytest -q tests/test_cassandra_sink.py tests/test_bronze.py tests/test_bronze_alerts.py tests/test_silver.py tests/test_data_quality.py tests/test_gold.py tests/test_daily_stage.py tests/test_evaluation.py tests/test_dashboard.py tests/test_ml_score.py
+```
+
+| Contrôle final (20/12/2026) | Résultat |
+|---|---:|
+| Transactions Kafka et Bronze uniques | 3 503 |
+| Transactions Cassandra pour les cartes vérifiées | 3 503 |
+| Cartes Cassandra vérifiées | 464 |
+| Identités manquantes / supplémentaires | 0 / 0 |
+| Erreurs latest-20 | 0 |
+| Alertes Bronze uniques | 477 |
+| Rejets transactions / alertes orphelines | 0 / 0 |
+| Transactions Silver uniques | 3 503 |
+| Fraudes injectées / transactions signalées | 418 / 444 |
+| Lignes Gold KPIs jour/ville | 12 |
+| Références Gold uniques | 500 |
+
+Pendant l'arrêt du détecteur, 501 transactions supplémentaires ont
+été confirmées en 20 secondes (25,04 tx/s). Après reprise avec les
+mêmes checkpoints, le lag du détecteur est revenu à zéro sur les six
+partitions. Aucun doublon ni perte n'a été observé dans ce scénario.
+
+Trois exécutions manuelles du DAG ont terminé avec quatre tâches en
+Success. Le dernier rejeu sans nouvelle donnée a conservé les nombres
+de lignes et les empreintes SHA-256 des valeurs métier des cinq tables
+Bronze transactions, Bronze alertes, Silver et Gold.
+
+[Validation End-to-End complète](docs/end_to_end.md)
+
 ## 18. Performances et benchmarks
 
 Six benchmarks ont été réalisés afin de comparer différentes
@@ -1001,6 +1224,21 @@ L'étude expérimentale détaillée est disponible ici :
 
 [Évaluation des performances streaming](docs/benchmark_streaming.md)
 
+### 18.6. Mesures du pipeline intégré
+
+Sur les 217 alertes du run normal du 20 décembre 2026 (hors rattrapage) :
+
+| Mesure (ms) | Détection Spark | Timestamp Kafka |
+|---|---:|---:|
+| Moyenne | 3 251,20 | 3 318,88 |
+| P95 approché | 4 946,62 | 5 065,96 |
+| Maximum | 10 768,08 | 11 131,30 |
+| Alertes sous 5 secondes | 207/217 (95,39 %) | 206/217 (94,93 %) |
+
+Le timestamp Kafka CreateTime estime la publication et ne mesure pas
+l'acquittement du broker. L'objectif de cinq secondes est atteint en
+moyenne mais pas pour toutes les alertes.
+
 ## 19. Gestion des checkpoints
 
 Le checkpoint par défaut du streaming est :
@@ -1059,7 +1297,7 @@ Il contient notamment :
 - Les formats temporels.
 - Les conventions de stockage.
 - Les conventions d'évaluation.
-- Les interfaces prévues pour les références Gold.
+- Les interfaces pour les références Gold.
 
 Document de référence :
 
@@ -1067,7 +1305,7 @@ Document de référence :
 
 ### Principes d'intégration
 
-La partie stockage doit conserver toutes les transactions,
+La partie stockage conserve toutes les transactions,
 y compris celles qui ne génèrent aucune alerte.
 
 L'identifiant tx_id permet de relier les transactions
@@ -1075,15 +1313,59 @@ aux alertes correspondantes.
 
 Une transaction peut posséder plusieurs alertes.
 
-Les jointures et agrégations devront donc éviter la
+Les jointures et agrégations évitent donc la
 multiplication artificielle des transactions et des montants.
 
 L'identifiant alert_id permet d'identifier de manière
 déterministe les alertes correspondant à un même
 couple transaction-règle.
 
-Les mécanismes de stockage et de déduplication seront
-implémentés et validés dans la partie Student 2.
+Les mécanismes de stockage et de déduplication sont implémentés et
+validés dans les scénarios testés de la partie Student 2.
+
+### Stockage Cassandra et Iceberg
+
+Cassandra utilise un nœud dans dc_tanger (RF 1, LOCAL_ONE).
+La table paytanja.transactions_by_card est partitionnée par carte_id et
+triée par event_time_us décroissant puis tx_id croissant.
+
+```sql
+CONSISTENCY LOCAL_ONE;
+SELECT * FROM paytanja.transactions_by_card
+WHERE carte_id = 'CARD_0165' LIMIT 20;
+```
+
+En production, RF 3 et LOCAL_QUORUM sont recommandés. LIMIT 20 limite
+la lecture et non la taille des partitions.
+
+Le catalogue Hadoop Iceberg conserve les transactions brutes, les
+transactions validées et les rejets. Les écritures MERGE par tx_id et
+coordonnées Kafka permettent la reprise idempotente. Les alertes Bronze
+sont dédupliquées par alert_id. Les checkpoints sont indépendants et
+les commits Cassandra et Iceberg ne forment pas une transaction atomique
+distribuée.
+
+### Traitements Silver, qualité et Gold
+
+Silver conserve une ligne par transaction, enrichie par les alertes et
+les quatre règles sans multiplier les montants. Le contrôle qualité
+vérifie schéma, unicité, montants, dates, scores, labels et cohérence
+des comptes d'alertes. Toute violation bloquante empêche Gold.
+
+| Table Gold | Contenu |
+|---|---|
+| paytanja.gold.kpis_daily | KPIs par jour UTC et ville : transactions, montants MAD, transactions suspectes, alertes par règle |
+| paytanja.gold.card_means | Moyenne par carte, nombre de transactions, référence observée ou provisoire |
+
+Le DAG paytanja_daily est planifié à 02:00 UTC : drain_alerts → silver
+→ quality → gold. Gold vérifie le snapshot Silver validé avant
+publication. Un rejeu ne crée pas de doublons métier.
+
+| Jour UTC | Transactions | Montant total MAD | Alertes |
+|---|---:|---:|---:|
+| 2026-12-19 | 1 501 | 971 886,25 | 217 |
+| 2026-12-20 | 2 002 | 1 300 717,66 | 260 |
+| Total | 3 503 | 2 272 603,91 | 477 |
 
 ### Évaluation des règles
 
@@ -1098,6 +1380,48 @@ frauduleux sans dépasser le seuil de déclenchement.
 Ces différences doivent être prises en compte dans le calcul
 et l'interprétation de la précision et du rappel.
 
+Résultats par règle sur les 3 503 transactions Silver du test final :
+
+| Règle | TP | FP | TN | FN | Précision | Rappel | F1 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Montant anormal | 35 | 0 | 3468 | 0 | 100 % | 100 % | 100 % |
+| Rafale | 150 | 150 | 3045 | 158 | 50,00 % | 48,70 % | 49,34 % |
+| Voyage impossible | 39 | 67 | 3397 | 0 | 36,79 % | 100 % | 53,79 % |
+| Commerçant à risque | 36 | 0 | 3467 | 0 | 100 % | 100 % | 100 % |
+| Global | 260 | 184 | 2901 | 158 | 58,56 % | 62,20 % | 60,32 % |
+
+### Analyse critique (10 points)
+
+1. Le test traite 3503 transactions synthétiques dont 418 fraudes injectées.
+2. Montant anormal réussit sur les montants injectés de ce scénario ; la qualité de la référence Gold influence son seuil.
+3. La rafale signale 150 fraudes ; les cinq premiers paiements d'une séquence peuvent être étiquetés avant que le seuil métier soit atteint.
+4. Voyage impossible a un rappel de 100 % mais une précision de 36,79 % ; une transaction légitime peut aussi sembler incompatible.
+5. Le commerçant à risque atteint 100 % ici, résultat dépendant de la liste et du processus d'injection simulé.
+6. Globalement, 260 des 418 fraudes sont détectées, mais 184 transactions normales sont signalées.
+7. Une alerte d'une autre règle peut être fausse pour cette règle et correcte globalement ; l'union compte chaque transaction une seule fois.
+8. Un taux élevé de vrais négatifs ne suffit pas à juger la détection en présence de classes déséquilibrées.
+9. Le rattrapage des flux a été vérifié avant de déclarer l'évaluation réconciliée ; le programme d'évaluation ne le garantit pas à lui seul.
+10. La graine fixe du générateur, le watermark et les moyennes Gold influencent les mesures ; il faut plusieurs scénarios indépendants avant généralisation.
+
+### Bonus : dashboard et modèle MLlib
+
+Le dashboard Streamlit consomme Kafka alertes et affiche les
+indicateurs, la latence, les graphiques et les filtres par règle,
+ville et score. L'historique de référence reste Iceberg Bronze.
+
+Le modèle MLlib est une forêt aléatoire pondérée (30 arbres, profondeur
+5, seuil 0,5). La séparation chronologique utilise 2 802 transactions
+d'entraînement et 701 de test, dont 70 frauduleuses.
+
+| Méthode sur le même test | Précision | Rappel | F1 |
+|---|---:|---:|---:|
+| MLlib pondéré | 21,30 % | 65,71 % | 32,17 % |
+| Règles métier | 53,16 % | 60,00 % | 56,38 % |
+
+Le modèle reste une expérience hors ligne : il améliore le rappel sur
+ce test mais augmente les faux positifs. Les règles métier restent
+utilisées pour la détection temps réel.
+
 ## 21. Limites connues
 
 - L'objectif de latence inférieur à 5 secondes n'est pas
@@ -1106,7 +1430,8 @@ et l'interprétation de la précision et du rappel.
   et de l'environnement d'exécution local.
 - Les benchmarks ne présentent pas des conditions
   expérimentales strictement identiques.
-- Les références JSON utilisées sont provisoires.
+- Les références Gold sont statiques pendant une exécution ; leur
+  actualisation nécessite un redémarrage contrôlé.
 - Les données sont simulées et ne représentent pas tous
   les comportements frauduleux réels.
 - Les événements trop tardifs peuvent être ignorés.
@@ -1116,9 +1441,11 @@ et l'interprétation de la précision et du rappel.
   de doublons dans toutes les situations de panne.
 - L'installation complète sur une machine indépendante
   reste à valider.
-- La précision, le rappel et le F1-score globaux restent
-  à calculer dans la partie analytique.
-- Les performances du pipeline intégré restent à mesurer.
+- Le catalogue Iceberg local et Cassandra RF 1 ne sont pas hautement
+  disponibles.
+- Le batch ne garantit pas une borne commune atomique entre les flux.
+- Le modèle MLlib évalué sur des données synthétiques ne constitue pas
+  une validation indépendante et les scores ne sont pas calibrés.
 
 ## 22. Arrêter les services
 
@@ -1140,13 +1467,21 @@ Ne pas utiliser docker compose down -v pour un arrêt
 ordinaire, car cette option peut supprimer les volumes
 du projet.
 
+Pour arrêter les traitements Student 2, attendre la fin des tâches
+actives, puis arrêter le dashboard et Airflow avec Ctrl+C dans leurs
+terminaux respectifs. Arrêter Cassandra sans supprimer son volume :
+
+```bash
+docker compose --profile cassandra stop cassandra-1
+```
+
 ## 23. Collaboration Git et reproductibilité
 
 Dépôt du projet :
 
 https://github.com/rihabbouhmouh/PayTanja
 
-La branche main contient la base de travail Student 1.
+La branche main contient les fonctionnalités des deux étudiantes et leur intégration.
 
 Pour le développement collaboratif, les branches suivantes
 peuvent être utilisées :
@@ -1176,6 +1511,20 @@ ne doivent pas être ajoutés au contrôle de version.
 |---|---|
 | [data_contract.md](docs/data_contract.md) | Contrat de données et interfaces d'intégration |
 | [benchmark_streaming.md](docs/benchmark_streaming.md) | Protocole expérimental, performances et analyse critique |
+| [cassandra.md](docs/cassandra.md) | Schéma et cohérence Cassandra |
+| [storage.md](docs/storage.md) | Sink et reprise du stockage |
+| [iceberg.md](docs/iceberg.md) | Catalogue Iceberg |
+| [bronze.md](docs/bronze.md) | Historique Bronze transactions |
+| [bronze_alerts.md](docs/bronze_alerts.md) | Historique Bronze alertes |
+| [silver.md](docs/silver.md) | Transformation Silver |
+| [data_quality.md](docs/data_quality.md) | Contrôle qualité bloquant |
+| [gold.md](docs/gold.md) | KPIs et moyennes |
+| [gold_streaming.md](docs/gold_streaming.md) | Intégration Gold et streaming |
+| [airflow.md](docs/airflow.md) | Orchestration quotidienne |
+| [evaluation.md](docs/evaluation.md) | Évaluation des règles |
+| [dashboard.md](docs/dashboard.md) | Dashboard Streamlit |
+| [ml_score.md](docs/ml_score.md) | Score MLlib |
+| [end_to_end.md](docs/end_to_end.md) | Validation intégrale et résultats |
 
 ## 25. État d'avancement
 
@@ -1189,7 +1538,7 @@ ne doivent pas être ajoutés au contrôle de version.
 | Spark Structured Streaming | Validé |
 | Quatre règles de fraude | Validées |
 | Gestion de l'état et checkpoints | Validée sur les scénarios testés |
-| Tests unitaires | 36 réussis |
+| Tests unitaires Student 1 | 36 réussis |
 | Test de bout en bout | Réussi |
 | Test de redémarrage contrôlé | Réussi |
 | Benchmarks | Réalisés et documentés |
@@ -1197,34 +1546,18 @@ ne doivent pas être ajoutés au contrôle de version.
 | Script de lancement | Validé localement |
 | Contrat de données | Documenté |
 | Clonage du dépôt GitHub | Validé |
-| Cassandra | Student 2 |
-| Iceberg Bronze/Silver/Gold | Student 2 |
-| Airflow | Student 2 |
-| Contrôle qualité | Student 2 |
-| Évaluation globale | Student 2 |
-| Intégration complète | À réaliser en binôme |
+| Cassandra | Validé |
+| Iceberg Bronze/Silver/Gold | Validées |
+| Airflow | Validé (3 runs manuels réussis) |
+| Contrôle qualité bloquant | Validé |
+| Évaluation globale | Réalisée |
+| Référence Gold dans le streaming | Validée |
+| Dashboard Streamlit (bonus) | Validé |
+| MLlib hors ligne (bonus) | Validé sur les données testées |
+| Intégration complète | Validée le 20 décembre 2026 |
+| Pseudonymisation / Flink SQL | Non implémentés |
 
-## 26. Déclaration d'utilisation de l'intelligence artificielle
-
-Des assistants d'intelligence artificielle, notamment ChatGPT
-et Claude, ont été utilisés comme outils d'assistance pour :
-
-- L'explication des concepts Kafka et Spark.
-- La conception de l'architecture.
-- L'aide à la rédaction et à la correction du code.
-- Le diagnostic des erreurs.
-- La préparation des tests.
-- L'analyse des performances.
-- La rédaction et la relecture de la documentation.
-
-Les commandes, expérimentations et tests présentés comme
-validés ont été exécutés dans l'environnement de développement
-de Student 1.
-
-Les résultats réels, les limites expérimentales et les objectifs
-non atteints sont documentés explicitement.
-
-## 27. Conclusion
+## 26. Conclusion
 
 La partie Student 1 fournit un pipeline autonome et fonctionnel
 de génération, d'ingestion et de détection de fraude bancaire
@@ -1241,11 +1574,15 @@ L'objectif de débit est atteint, tandis que la latence
 inférieure à 5 secondes n'est pas garantie pour toutes
 les alertes.
 
-Le contrat de données et le script de lancement permettent
-de préparer l'intégration avec la partie stockage et analytique.
+La partie Student 2 complète ce pipeline par un stockage Cassandra,
+un historique Iceberg Bronze, Silver et Gold, un traitement quotidien
+Airflow avec contrôle qualité bloquant, un dashboard et une évaluation
+des règles et du modèle MLlib.
 
-La validation globale sera réalisée après l'implémentation
-et l'intégration des composants Student 2.
+La validation intégrée a réconcilié 3 503 transactions et 477 alertes
+uniques sans perte ni doublon observé dans le scénario de reprise
+contrôlée. Les 500 références Gold ont été produites et le rejeu du
+batch a confirmé l'idempotence des valeurs métier.
 
 ---
 
@@ -1256,4 +1593,5 @@ et l'intégration des composants Student 2.
 - **Établissement :** Faculté des Sciences et Techniques de Tanger
 - **Année universitaire :** 2026–2027
 - **Student 1 :** Rihab Bouhmouch
+- **Student 2 :** Hafsa ELHOUAOUI
 - **Type de projet :** Mini-projet académique réalisé en binôme
